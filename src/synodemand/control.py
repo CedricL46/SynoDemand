@@ -123,6 +123,10 @@ class Controller:
         ):
             raise SynoError("Unsupported control request.")
         if command == "unmount":
+            if self.service.cache.active or self.service.cache.transfers:
+                raise SynoError(
+                    "Close open files and let transfers finish before unmounting.", errno.EBUSY
+                )
             return {"unmounting": True}
         after = data.get("after", 0)
         if type(after) is not int or not 0 <= after < 2**63:

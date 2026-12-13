@@ -13,6 +13,7 @@ def test_restart(config, backend, dav):
     with ownership(), Database(config) as db:
         trio.run(db.refresh, backend)
         assert db.node("/")["inode"] == 1
+        assert db.node("/Docs")["modified"] > 0
         assert not dav.gets
         assert [row["name"] for row in db.children("/Docs", 0)] == ["a.txt", "sub"]
         db.policy("/Docs", True)
@@ -26,6 +27,7 @@ def test_restart(config, backend, dav):
         assert db.node("/Docs/new")["pinned"]
         assert not db.node("/Docs/sub/b")["pinned"]
         assert db.node("/")["inode"] == 1
+        assert db.node("/Docs")["modified"] > 0
 
 
 def test_incomplete_scan(config, backend, dav):

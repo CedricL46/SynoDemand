@@ -11,7 +11,7 @@ class Service:
         self.db = cache.db
         self.mounted = mounted
 
-    async def execute(self, command: str, path: str | None = None, after: int = 0) -> dict:
+    def local(self, command: str, path: str | None = None, after: int = 0) -> dict:
         if path is not None:
             absolute(path)
         if command == "issues":
@@ -23,6 +23,16 @@ class Service:
                 "mountpoint": self.db.config.mountpoint,
                 "network_enabled": self.cache.backend is not None,
             }
+        if command == "cache-clean":
+            return {"freed_bytes": self.cache.free("/")}
+        if path is not None and command == "unpin":
+            self.db.policy(path, False)
+            return {"pinned": False, "local_files_retained": True}
+        if path is not None and command == "free-space":
+            return {"freed_bytes": self.cache.free(path)}
+        raise SynoError("Unsupported local operation.")
+
+    async def execute(self, command: str, path: str | None = None, after: int = 0) -> dict:
         if command == "refresh":
             if self.mounted:
                 raise SynoError("Unmount before refreshing the index.", errno.EBUSY)
@@ -30,19 +40,12 @@ class Service:
                 raise SynoError("Refresh needs an online connection.")
             await self.db.refresh(self.cache.backend)
             return {"indexed": True, **await self.cache.fill("/")}
-        if command == "cache-clean":
-            return {"freed_bytes": self.cache.free("/")}
-        if path is None:
-            raise SynoError("A path is required.")
-        if command == "pin":
+        if path is not None and command == "pin":
             self.db.policy(path, True)
             return await self.cache.fill(path)
-        if command == "unpin":
-            self.db.policy(path, False)
-            return {"pinned": False, "local_files_retained": True}
-        if command == "free-space":
-            return {"freed_bytes": self.cache.free(path)}
-        if command == "resolve" and not self.mounted:
+        if path is not None and command == "resolve":
+            if self.mounted:
+                raise SynoError("Unmount before resolving conflicts.", errno.EBUSY)
             await self.cache.resolve(path)
             return {"resolved": True}
-        raise SynoError("Unsupported operation. Unmount before resolving conflicts.")
+        return self.local(command, path, after)

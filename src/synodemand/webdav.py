@@ -266,7 +266,9 @@ class WebDAV:
                 raise RevisionError()
             return replace(entry, etag=reply.headers.get("etag", ""))
 
-    async def listing(self, path: str, *, probe: bool = False) -> AsyncGenerator[Entry, None]:
+    async def listing(
+        self, path: str, *, probe: bool = False, include_self: bool = False
+    ) -> AsyncGenerator[Entry, None]:
         url = self.url(path).rstrip("/") + "/"
         headers = {"Depth": "0" if probe else "1", "Content-Type": "application/xml; charset=utf-8"}
         target = MultiStatus()
@@ -292,6 +294,8 @@ class WebDAV:
                             if not entry.directory or found:
                                 raise SynoError("Inconsistent WebDAV directory.")
                             found = True
+                            if include_self:
+                                yield entry
                         elif probe:
                             raise SynoError("Unexpected child in probe.")
                         else:

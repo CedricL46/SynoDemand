@@ -227,21 +227,10 @@ def execute(
                 if command == "mount":
                     trio.run(control.mount, cache)
                     result = {"unmounted": True}
-                elif command == "issues":
-                    result = cache.issues(path or "/", after)
-                elif command in ("status", "cache-status"):
-                    result = {
-                        **cache.status(path),
-                        "mounted": False,
-                        "mountpoint": config.mountpoint,
-                    }
-                elif command == "free-space" or command == "cache-clean":
-                    result = {"freed_bytes": cache.free(path or "/")}
-                elif command == "unpin" and path is not None:
-                    db.policy(path, False)
-                    result = {"pinned": False, "local_files_retained": True}
-                else:
+                elif command == "pin":
                     result = trio.run(Service(cache).execute, command, path)
+                else:
+                    result = Service(cache).local(command, path, after)
     output(result)
     if command in ("pin", "refresh") and (result.get("failed") or result.get("conflicts")):
         raise click.exceptions.Exit(3)

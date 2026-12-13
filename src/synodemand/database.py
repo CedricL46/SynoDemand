@@ -173,7 +173,7 @@ class Database:
         try:
             with self.sql:
                 self.sql.execute("DELETE FROM remote")
-                self._insert(Entry("/", True))
+                self._insert(Entry("/", True, modified=int(time.time())))
                 for alias in self.config.roots:
                     self._insert(Entry("/" + alias, True))
                 cursor = 1
@@ -182,9 +182,16 @@ class Database:
                     (cursor,),
                 ).fetchone():
                     cursor = row["rowid"]
-                    async with aclosing(backend.listing(row["path"])) as listing:
+                    async with aclosing(backend.listing(row["path"], include_self=True)) as listing:
                         async for file in listing:
-                            self._insert(file)
+                            if file.path == row["path"]:
+                                if file.modified:
+                                    self.sql.execute(
+                                        "UPDATE remote SET modified=? WHERE path=?",
+                                        (file.modified, file.path),
+                                    )
+                            else:
+                                self._insert(file)
                 self._publish()
         except SynoError as exc:
             with self.sql:

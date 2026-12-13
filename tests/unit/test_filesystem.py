@@ -132,3 +132,18 @@ def test_message_size():
 
     with pytest.raises(SynoError):
         trio.run(receive, TooLarge())
+
+
+def test_busy_mount_waits_for_release(fs):
+    owner = Controller(Service(fs.cache, True))
+    command = {"command": "unmount", "identity": fs.db.config.identity}
+
+    async def run():
+        fh = (await fs.open(fs.db.node("/Docs/a.txt")["inode"], 0, None)).fh
+        with pytest.raises(SynoError) as error:
+            await owner.dispatch(command)
+        assert error.value.code == errno.EBUSY
+        await fs.release(fh)
+        assert (await owner.dispatch(command))["unmounting"]
+
+    trio.run(run)

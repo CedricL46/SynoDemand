@@ -1,0 +1,14 @@
+url = "https://nas.example.invalid:5006"
+username = "webdav-reader"
+mountpoint = "/home/example/SynoDemand"
+ca_file = ""
+wallet = false
+budget = 10737418240
+reserve = 2147483648
+timeout = 30
+retries = 2
+downloads = 2
+
+[roots]
+Docs = "/Shared/Documents"
+Photos = "/Photos"

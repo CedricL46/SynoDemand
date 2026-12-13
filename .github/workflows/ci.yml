@@ -1,0 +1,66 @@
+name: Test SynoDemand
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install build prerequisites on the ephemeral runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfuse3-dev fuse3 pkg-config openssl
+      - name: Install and inspect the package
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install '.[dev,wallet]'
+          .venv/bin/synodemand --version
+          .venv/bin/python -m pip check
+      - name: Check Python
+        run: |
+          .venv/bin/ruff format --check src tests
+          .venv/bin/ruff check src tests
+          .venv/bin/mypy src/synodemand
+      - name: Test storage, WebDAV and available mounts
+        run: |
+          .venv/bin/python -m pytest -rs
+          .venv/bin/python -m build
+
+  arch:
+    runs-on: ubuntu-24.04
+    container: archlinux:base-devel
+    steps:
+      - name: Prepare isolated Arch environment
+        run: |
+          pacman -Syu --needed --noconfirm git python-build python-installer python-setuptools python-wheel python-pyfuse3 python-trio python-httpx python-defusedxml python-click python-tomlkit python-pytest openssl cmake kio
+          useradd --create-home builder
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build the local package and check native Plasma integration
+        run: |
+          cp -a . /home/builder/project
+          chown -R builder:builder /home/builder/project
+          runuser -u builder -- bash -ec '
+            cd /home/builder/project
+            bash packaging/arch/source.sh
+            (cd build/arch && makepkg --clean)
+            cmake -S integrations/kde/overlay -B build/overlay
+            cmake --build build/overlay --parallel 2
+            ctest --test-dir build/overlay --output-on-failure
+          '

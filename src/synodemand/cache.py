@@ -86,6 +86,7 @@ class Cache:
                     or info.st_mode & 0o077
                 ):
                     self._mark_bad(row)
+        self.used = sql.execute("SELECT coalesce(sum(size),0) FROM objects").fetchone()[0]
 
     def _mark_bad(self, row: sqlite3.Row):
         self.db.sql.execute("DELETE FROM objects WHERE id=?", (row["id"],))
@@ -93,10 +94,6 @@ class Cache:
             "UPDATE nodes SET error='Local copy missing or damaged' WHERE path=? AND etag=?",
             (row["path"], row["etag"]),
         )
-
-    @property
-    def used(self) -> int:
-        return self.db.sql.execute("SELECT coalesce(sum(size),0) FROM objects").fetchone()[0]
 
     def _discard(self, path: str, needed: int | None) -> int:
         sql = self.db.sql
@@ -127,6 +124,7 @@ class Cache:
             self.db.node(path)
         with self.db.sql:
             amount = self._discard(path, None)
+        self.used -= amount
         self._cleanup()
         return amount
 
@@ -147,13 +145,14 @@ class Cache:
     def _publish(self, file: Entry, oid: str, checksum: str):
         sql = self.db.sql
         with sql:
-            self._discard("/", self.used + file.size - self.config.budget)
+            removed = self._discard("/", self.used + file.size - self.config.budget)
             sql.execute(
                 "INSERT INTO objects VALUES(?,?,?,?,?,?)",
                 (oid, *key(file), checksum, time.time_ns()),
             )
             sql.execute("DELETE FROM pending WHERE id=?", (oid,))
             sql.execute("UPDATE nodes SET error='' WHERE path=?", (file.path,))
+        self.used += file.size - removed
         self.verified.add(oid)
         self._cleanup()
 
@@ -211,6 +210,7 @@ class Cache:
                 if not valid:
                     with self.db.sql:
                         self._mark_bad(row)
+                    self.used -= row["size"]
                     raise SynoError(
                         "Local checksum mismatch. Damaged content preserved.", errno.EIO
                     )
@@ -269,9 +269,16 @@ class Cache:
                 else:
                     results["available"] += 1
 
-        async with trio.open_nursery() as nursery:
-            for _ in range(self.config.downloads):
-                nursery.start_soon(worker)
+        try:
+            async with trio.open_nursery() as nursery:
+                for _ in range(self.config.downloads):
+                    nursery.start_soon(worker)
+        except ExceptionGroup as exc:
+            if exc.subgroup(sqlite3.Error) is None:
+                raise
+            raise SynoError(
+                "Storage failure while pinning. Check disk space and the index.", errno.EIO
+            ) from None
         return results
 
     async def resolve(self, path: str):
@@ -305,6 +312,21 @@ class Cache:
             received=progress.received if progress else 0,
             error=error,
         )
+
+    def issues(self, path: str, after: int = 0) -> dict:
+        self.db.node(path)
+        rows = self.db.sql.execute(
+            f"""SELECT n.* FROM nodes n LEFT JOIN objects o ON {MATCH}
+            WHERE n.inode>? AND n.directory=0 AND {SUBTREE.replace("path", "n.path")}
+            AND (n.conflict!='' OR n.error!='' OR (n.pinned AND o.id IS NULL))
+            ORDER BY n.inode LIMIT 7""",
+            (after, *subtree(path)),
+        ).fetchall()
+        results = []
+        for row in rows[:6]:
+            data = self.file_status(row)
+            results.append({"path": row["path"], "state": data["state"], "error": data["error"]})
+        return {"issues": results, "next_after": rows[5]["inode"] if len(rows) > 6 else None}
 
     def status(self, path: str | None = None) -> dict:
         info = dict(self.db.info)

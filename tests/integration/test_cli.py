@@ -86,3 +86,14 @@ def test_cli_exit_status():
     result = CliRunner().invoke(cli.main, ["status", "--json"])
     assert result.exit_code == 1
     assert "configure" in json.loads(result.output)["error"]
+
+
+def test_pending_page(invoke, dav):
+    dav.tree.update({f"/x{i}": b"data" for i in range(9)})
+    invoke("refresh")
+    invoke("pin", "Docs", "--offline", code=3)
+    first = invoke("status", "--issues")
+    assert len(first["issues"]) == 6
+    second = invoke("status", "--issues", "--after", str(first["next_after"]))
+    assert not second["next_after"]
+    assert len({row["path"] for row in first["issues"] + second["issues"]}) == 11

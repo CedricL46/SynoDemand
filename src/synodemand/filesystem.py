@@ -181,7 +181,7 @@ class Operations(fuse.Operations):
     async def _noop(self, *args, **kwargs):
         return None
 
-    create = write = setattr = mkdir = mknod = link = symlink = rename = unlink = rmdir = (
-        setxattr
-    ) = removexattr = _readonly
+    create = write = setattr = mkdir = mknod = _readonly
+    link = symlink = rename = unlink = rmdir = _readonly
+    setxattr = removexattr = _readonly
     flush = fsync = fsyncdir = releasedir = forget = _noop

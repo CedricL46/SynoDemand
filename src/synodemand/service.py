@@ -11,9 +11,11 @@ class Service:
         self.db = cache.db
         self.mounted = mounted
 
-    async def execute(self, command: str, path: str | None = None) -> dict:
+    async def execute(self, command: str, path: str | None = None, after: int = 0) -> dict:
         if path is not None:
             absolute(path)
+        if command == "issues":
+            return self.cache.issues(path or "/", after)
         if command in ("status", "cache-status"):
             return {
                 **self.cache.status(path),

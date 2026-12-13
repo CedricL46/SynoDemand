@@ -11,7 +11,7 @@ from pathlib import Path
 from .config import Config, data_dir
 from .errors import SynoError
 from .paths import absolute, private_dir
-from .webdav import Entry, WebDAV
+from .webdav import Entry, WebDAV, strong
 
 SCHEMA = """
 CREATE TABLE connection (
@@ -89,6 +89,7 @@ class Database:
             )
         self.sql = sqlite3.connect(path, timeout=2)
         self.sql.row_factory = sqlite3.Row
+        self.sql.create_function("strong_etag", 1, strong, deterministic=True)
         try:
             self._initialize(path, new)
         except BaseException:
@@ -219,6 +220,9 @@ class Database:
         sql.execute("DROP TABLE protected")
         sql.execute(f"""INSERT INTO nodes({FIELDS}) SELECT {FIELDS} FROM remote WHERE true ORDER BY rowid
                         ON CONFLICT(path) DO UPDATE SET modified=excluded.modified WHERE nodes.directory=1""")
+        sql.execute(
+            "UPDATE nodes SET error='No strong ETag' WHERE directory=0 AND NOT strong_etag(etag)"
+        )
         self._apply_policies()
         sql.execute("UPDATE connection SET refreshed=?,last_error=''", (int(time.time()),))
 
@@ -267,6 +271,16 @@ class Database:
             else:
                 self.sql.execute("DELETE FROM nodes WHERE path=?", (path,))
                 self.sql.execute("DELETE FROM policies WHERE path=?", (path,))
+                while parent := path.rpartition("/")[0]:
+                    result = self.sql.execute(
+                        """DELETE FROM nodes WHERE path=? AND directory=1
+                        AND NOT EXISTS(SELECT 1 FROM remote WHERE path=?)
+                        AND NOT EXISTS(SELECT 1 FROM nodes WHERE parent=?)""",
+                        (parent, parent, parent),
+                    )
+                    if not result.rowcount:
+                        break
+                    path = parent
 
     def obj(self, file: Entry):
         return self.sql.execute(

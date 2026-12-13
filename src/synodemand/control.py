@@ -18,7 +18,16 @@ from .paths import check_mountpoint, private_dir
 from .service import Service
 
 MAX_MESSAGE = 65536
-COMMANDS = {"status", "pin", "unpin", "free-space", "cache-clean", "cache-status", "unmount"}
+COMMANDS = {
+    "issues",
+    "status",
+    "pin",
+    "unpin",
+    "free-space",
+    "cache-clean",
+    "cache-status",
+    "unmount",
+}
 
 
 def socket_path() -> Path:
@@ -56,13 +65,16 @@ async def send(stream, data: dict):
     await stream.send_all(json.dumps(data, ensure_ascii=False).encode() + b"\n")
 
 
-async def request(config: Config, command: str, path: str | None) -> dict:
+async def request(config: Config, command: str, path: str | None, after: int = 0) -> dict:
     try:
         with trio.fail_after(5):
             stream = await trio.open_unix_socket(socket_path())
         async with stream:
             same_user(stream)
-            await send(stream, {"identity": config.identity, "command": command, "path": path})
+            await send(
+                stream,
+                {"identity": config.identity, "command": command, "path": path, "after": after},
+            )
             with trio.fail_after(15 if command != "pin" else float("inf")):
                 response = await receive(stream)
     except (OSError, trio.TooSlowError, trio.BrokenResourceError, trio.ClosedResourceError):
@@ -112,7 +124,10 @@ class Controller:
             raise SynoError("Unsupported control request.")
         if command == "unmount":
             return {"unmounting": True}
-        return await self.service.execute(command, path)
+        after = data.get("after", 0)
+        if type(after) is not int or not 0 <= after < 2**63:
+            raise SynoError("Invalid result cursor.")
+        return await self.service.execute(command, path, after)
 
     async def handle(self, stream):
         async with stream:

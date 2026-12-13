@@ -125,6 +125,7 @@ class MultiStatus:
         self.nodes = 0
         self.builder = TreeBuilder()
         self.ready: list[Element] = []
+        self.field_size = 0
 
     def start(self, tag, attrs):
         self.depth += 1
@@ -138,6 +139,7 @@ class MultiStatus:
             self.count += 1
             self.nodes = 0
             self.builder = TreeBuilder()
+        self.field_size = 0
         self.nodes += 1
         if self.depth > 24 or self.count > 200001 or self.nodes > 256:
             raise SynoError("WebDAV XML complexity limit exceeded.")
@@ -145,6 +147,9 @@ class MultiStatus:
 
     def data(self, text):
         if self.depth >= 2:
+            self.field_size += len(text)
+            if self.field_size > 16384:
+                raise SynoError("WebDAV property exceeds 16 KiB.")
             self.builder.data(text)
 
     def end(self, tag):

@@ -29,6 +29,12 @@ def output(data: dict, *, error: bool = False):
         for key, value in data.items():
             if value is None or value == "":
                 continue
+            if key == "issues":
+                for item in value:
+                    click.echo(f"{item['state']}  {item['path']!r}  {item['error']}")
+                if not value:
+                    click.echo("No outstanding issues.")
+                continue
             text = str(value)
             if not text.isprintable():
                 text = ascii(text)
@@ -179,7 +185,12 @@ async def online(config: Config, command: str, path: str | None, secret: str, db
 
 
 def execute(
-    command: str, path: str | None = None, *, offline: bool = False, replace_password: bool = False
+    command: str,
+    path: str | None = None,
+    *,
+    offline: bool = False,
+    replace_password: bool = False,
+    after: int = 0,
 ):
     config = load()
     if path is not None:
@@ -194,7 +205,7 @@ def execute(
                 raise SynoError(
                     "The active mount controls network access. Use pin without --offline or unmount first."
                 ) from None
-            result = trio.run(control.request, config, command, path)
+            result = trio.run(control.request, config, command, path, after)
             if command == "unmount":
                 control.wait_unmounted(config)
                 result = {"unmounted": True}
@@ -216,6 +227,8 @@ def execute(
                 if command == "mount":
                     trio.run(control.mount, cache)
                     result = {"unmounted": True}
+                elif command == "issues":
+                    result = cache.issues(path or "/", after)
                 elif command in ("status", "cache-status"):
                     result = {
                         **cache.status(path),
@@ -272,10 +285,19 @@ def unmount():
 
 @main.command()
 @click.argument("path", required=False)
+@click.option("--issues", is_flag=True, help="List conflicts, failures and incomplete pins.")
+@click.option(
+    "--after",
+    type=click.IntRange(0, 2**63 - 1),
+    default=0,
+    help="Continue from next_after in the same index.",
+)
 @json_option
-def status(path):
+def status(path, issues, after):
     """Show local availability and last refresh information."""
-    execute("status", path)
+    if after and not issues:
+        raise click.UsageError("--after requires --issues.")
+    execute("issues" if issues else "status", path, after=after)
 
 
 @main.command()

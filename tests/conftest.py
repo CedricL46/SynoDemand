@@ -1,6 +1,9 @@
+import httpx
 import pytest
+from dav import Dav
 
 from synodemand.config import Config
+from synodemand.webdav import WebDAV
 
 
 @pytest.fixture(autouse=True)
@@ -21,3 +24,13 @@ def config(tmp_path):
         reserve=0,
         retries=0,
     )
+
+
+@pytest.fixture
+def dav():
+    return Dav()
+
+
+@pytest.fixture
+def backend(config, dav):
+    return WebDAV(config, "synthetic", httpx.MockTransport(dav.handle))

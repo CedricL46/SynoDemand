@@ -5,7 +5,7 @@ import os
 import sqlite3
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import aclosing, contextmanager
 from pathlib import Path
 
 from .config import Config, data_dir
@@ -181,8 +181,9 @@ class Database:
                     (cursor,),
                 ).fetchone():
                     cursor = row["rowid"]
-                    async for file in backend.listing(row["path"]):
-                        self._insert(file)
+                    async with aclosing(backend.listing(row["path"])) as listing:
+                        async for file in listing:
+                            self._insert(file)
                 self._publish()
         except SynoError as exc:
             with self.sql:

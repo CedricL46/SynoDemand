@@ -2,7 +2,7 @@ import errno
 import re
 import ssl
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from email.utils import parsedate_to_datetime
@@ -215,6 +215,13 @@ class WebDAV:
                             "Remote entry is missing or changed. Check the root and refresh."
                         )
                     if status not in (502, 503, 504) or attempt == self.config.retries:
+                        if 300 <= status < 400:
+                            raise SynoError(
+                                "Redirects are disabled. Configure the direct HTTPS endpoint.",
+                                errno.EPROTO,
+                            )
+                        if status >= 500 and not (method == "HEAD" and status == 501):
+                            raise SynoError(f"WebDAV server error (HTTP {status}).", errno.EIO)
                         if (
                             response.headers.get("content-encoding", "identity").lower()
                             != "identity"
@@ -254,7 +261,7 @@ class WebDAV:
                 raise RevisionError()
             return replace(entry, etag=reply.headers.get("etag", ""))
 
-    async def listing(self, path: str, *, probe: bool = False) -> AsyncIterator[Entry]:
+    async def listing(self, path: str, *, probe: bool = False) -> AsyncGenerator[Entry, None]:
         url = self.url(path).rstrip("/") + "/"
         headers = {"Depth": "0" if probe else "1", "Content-Type": "application/xml; charset=utf-8"}
         target = MultiStatus()
@@ -296,7 +303,7 @@ class WebDAV:
             async for _ in self.listing("/" + alias, probe=True):
                 raise SynoError("Unexpected WebDAV response.")
 
-    async def download(self, entry: Entry) -> AsyncIterator[bytes]:
+    async def download(self, entry: Entry) -> AsyncGenerator[bytes, None]:
         if entry.directory or not strong(entry.etag):
             raise RevisionError("No strong ETag. Cannot verify this download.")
         async with self.request("GET", self.url(entry.path), {"If-Match": entry.etag}) as reply:

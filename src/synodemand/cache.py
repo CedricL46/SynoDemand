@@ -8,6 +8,7 @@ import stat
 import time
 import uuid
 from collections import Counter
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -171,15 +172,16 @@ class Cache:
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as stream:
-                async for block in self.backend.download(file):
-                    if len(block) > remaining:
-                        raise SynoError("Unexpected excess file data.", errno.EIO)
-                    self._check_space(0)
-                    await trio.to_thread.run_sync(stream.write, block)
-                    checksum.update(block)
-                    remaining -= len(block)
-                    self.reserved -= len(block)
-                    progress.received += len(block)
+                async with aclosing(self.backend.download(file)) as blocks:
+                    async for block in blocks:
+                        if len(block) > remaining:
+                            raise SynoError("Unexpected excess file data.", errno.EIO)
+                        self._check_space(0)
+                        await trio.to_thread.run_sync(stream.write, block)
+                        checksum.update(block)
+                        remaining -= len(block)
+                        self.reserved -= len(block)
+                        progress.received += len(block)
                 if remaining:
                     raise SynoError("Interrupted download.", errno.EIO)
                 await trio.to_thread.run_sync(stream.flush)
@@ -278,6 +280,32 @@ class Cache:
             await self.ensure(incoming)
         self.db.accept(path)
 
+    def file_status(self, row: sqlite3.Row) -> dict:
+        file = entry(row)
+        cached = self.db.obj(file) is not None
+        progress = self.transfers.get(key(file))
+        error = row["error"]
+        if row["conflict"]:
+            state = "remote-" + row["conflict"]
+        elif progress:
+            state = "downloading"
+        elif cached:
+            state = "pinned" if row["pinned"] else "cached"
+        elif error or not strong(file.etag):
+            state = "error"
+            error = error or "No strong ETag"
+        elif row["pinned"]:
+            state = "pending"
+        else:
+            state = "online-only"
+        return dict(
+            state=state,
+            size=file.size,
+            cached=cached,
+            received=progress.received if progress else 0,
+            error=error,
+        )
+
     def status(self, path: str | None = None) -> dict:
         info = dict(self.db.info)
         info.update(
@@ -293,29 +321,7 @@ class Cache:
                 path=path, pinned=bool(row["pinned"]), conflict=row["conflict"], error=row["error"]
             )
             if not row["directory"]:
-                file = entry(row)
-                cached = self.db.obj(file) is not None
-                progress = self.transfers.get(key(file))
-                if row["conflict"]:
-                    state = "remote-" + row["conflict"]
-                elif progress:
-                    state = "downloading"
-                elif cached:
-                    state = "pinned" if row["pinned"] else "cached"
-                elif row["error"] or not strong(file.etag):
-                    state = "error"
-                    info["error"] = row["error"] or "No strong ETag"
-                elif row["pinned"]:
-                    state = "pending"
-                else:
-                    state = "online-only"
-                info.update(
-                    state=state,
-                    size=file.size,
-                    cached=cached,
-                    received=progress.received if progress else 0,
-                )
-                return info
+                return {**info, **self.file_status(row)}
         counts = self.db.sql.execute(
             f"""SELECT count(*) files, count(o.id) cached_files,
           count(*) FILTER (WHERE n.pinned) pinned_files,

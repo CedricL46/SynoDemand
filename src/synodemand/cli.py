@@ -190,6 +190,10 @@ def execute(
         except SynoError as exc:
             if exc.code != errno.EBUSY or command not in control.COMMANDS:
                 raise
+            if offline and command == "pin":
+                raise SynoError(
+                    "The active mount controls network access. Use pin without --offline or unmount first."
+                ) from None
             result = trio.run(control.request, config, command, path)
             if command == "unmount":
                 control.wait_unmounted(config)
@@ -220,7 +224,7 @@ def execute(
                     }
                 elif command == "free-space" or command == "cache-clean":
                     result = {"freed_bytes": cache.free(path or "/")}
-                elif command == "unpin":
+                elif command == "unpin" and path is not None:
                     db.policy(path, False)
                     result = {"pinned": False, "local_files_retained": True}
                 else:

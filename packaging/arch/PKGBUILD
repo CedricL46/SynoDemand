@@ -12,7 +12,7 @@ optdepends=('python-secretstorage: desktop wallet authentication'
             'dolphin: service-menu actions'
             'libnotify: service-menu notifications')
 source=("$pkgname-$pkgver.tar")
-sha256sums=('bbed7f7f77eb0eba5ecc4001b8b33b6fb30151e7bf240b8405b7e987859a3cac')
+sha256sums=('7df8bb90f37387eced175a6a8c80e86c6773ffb2233e83d3eca931cdfbdf7a81')
 
 build() {
     cd "$srcdir/$pkgname-$pkgver"

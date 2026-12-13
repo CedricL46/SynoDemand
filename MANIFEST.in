@@ -1,0 +1,6 @@
+include CHANGELOG.md CONTRIBUTING.md SECURITY.md
+recursive-include docs *.md
+recursive-include examples *.toml
+recursive-include tests *.py
+recursive-include integrations *.cpp CMakeLists.txt *.desktop *.service
+include packaging/arch/PKGBUILD packaging/arch/source.sh packaging/arch/README.md

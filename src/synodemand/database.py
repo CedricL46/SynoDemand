@@ -34,6 +34,7 @@ CREATE TABLE objects (
     sha256 TEXT NOT NULL, used INTEGER NOT NULL, UNIQUE(path,etag,size)
 );
 CREATE INDEX lru ON objects(used);
+CREATE TABLE pending (id TEXT PRIMARY KEY);
 PRAGMA user_version=1;
 """
 FIELDS = "path,parent,name,directory,size,modified,etag"

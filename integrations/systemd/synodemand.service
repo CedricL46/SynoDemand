@@ -1,0 +1,14 @@
+[Unit]
+Description=SynoDemand read-only WebDAV mount
+After=dbus.socket
+PartOf=graphical-session.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/synodemand mount
+UMask=0077
+TimeoutStopSec=60
+Restart=no
+
+[Install]
+WantedBy=graphical-session.target

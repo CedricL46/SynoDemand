@@ -336,3 +336,14 @@ def cache_status():
 def cache_clean():
     """Release all eligible local copies."""
     execute("cache-clean")
+
+
+@main.command(hidden=True)
+@click.argument("action", type=click.Choice(["pin", "unpin", "free-space", "status"]))
+@click.argument("path")
+def dolphin(action, path):
+    from .desktop import perform
+
+    result = perform(action, path)
+    if action == "pin" and (result["failed"] or result["conflicts"]):
+        raise click.exceptions.Exit(3)

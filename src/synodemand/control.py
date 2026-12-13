@@ -77,7 +77,29 @@ class Controller:
         self.service = service
         self.stop = trio.Event()
 
+    def overlays(self, paths):
+        if (
+            not isinstance(paths, list)
+            or len(paths) > 32
+            or not all(isinstance(path, str) for path in paths)
+        ):
+            raise SynoError("Invalid overlay request.")
+        states = []
+        for path in paths:
+            try:
+                row = self.service.db.node(path)
+            except SynoError:
+                states.append("")
+            else:
+                states.append(
+                    "" if row["directory"] else self.service.cache.file_status(row)["state"]
+                )
+        return {"mountpoint": self.service.db.config.mountpoint, "states": states}
+
     async def dispatch(self, data):
+        if data.get("command") == "overlay":
+            return self.overlays(data.get("paths"))
+
         if data.get("identity") != self.service.db.config.identity:
             raise SynoError("Connection configuration differs from the active mount.")
         command = data.get("command")

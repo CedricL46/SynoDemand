@@ -1,0 +1,29 @@
+[Desktop Entry]
+Type=Service
+MimeType=application/octet-stream;inode/directory;
+X-KDE-Submenu=SynoDemand
+X-KDE-Protocol=file
+X-KDE-MaxNumberOfUrls=1
+Actions=keep;allow;release;status;
+Icon=folder-remote
+TryExec=synodemand
+
+[Desktop Action keep]
+Name=Keep Offline
+Icon=emblem-favorite
+Exec=synodemand dolphin pin -- %f
+
+[Desktop Action allow]
+Name=Allow Eviction
+Icon=emblem-unlocked
+Exec=synodemand dolphin unpin -- %f
+
+[Desktop Action release]
+Name=Free Local Space
+Icon=edit-clear
+Exec=synodemand dolphin free-space -- %f
+
+[Desktop Action status]
+Name=Show SynoDemand Status
+Icon=dialog-information
+Exec=synodemand dolphin status -- %f

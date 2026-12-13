@@ -104,3 +104,37 @@ def test_non_read_operations(config):
                     pytest.fail()
 
     trio.run(run)
+
+
+def test_head_recovery_and_limits(backend, dav, monkeypatch):
+    dav.tags["/a.txt"] = ""
+    dav.interceptor = lambda req: (
+        httpx.Response(200, headers={"ETag": '"strong"', "Content-Length": "5"})
+        if req.method == "HEAD"
+        else None
+    )
+
+    async def run():
+        entries = [e async for e in backend.listing("/Docs")]
+        assert entries[0].etag == '"strong"'
+        assert not dav.gets
+        monkeypatch.setattr("synodemand.webdav.MAX_XML", 10)
+        with pytest.raises(SynoError):
+            await backend.connect()
+
+    trio.run(run)
+
+
+def test_changed_head(backend, dav):
+    dav.tags["/a.txt"] = ""
+    dav.interceptor = lambda req: (
+        httpx.Response(200, headers={"ETag": '"strong"', "Content-Length": "6"})
+        if req.method == "HEAD"
+        else None
+    )
+
+    async def run():
+        with pytest.raises(RevisionError):
+            _ = [e async for e in backend.listing("/Docs")]
+
+    trio.run(run)

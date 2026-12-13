@@ -165,3 +165,55 @@ def test_restart_recovery(cache):
     with pytest.raises(SynoError):
         read(offline)
     assert not offline.status(A)["cached"] and path.read_bytes() == b"bogus"
+
+
+def test_cancelled_download(cache, dav):
+    ready = trio.Event()
+
+    class Waiting(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            ready.set()
+            await trio.sleep_forever()
+            yield b"unexpected"
+
+    dav.interceptor = lambda req: httpx.Response(200, headers={"ETag": '"rev1"'}, stream=Waiting())
+
+    async def run():
+        async with trio.open_nursery() as nursery:
+            nursery.start_soon(cache.ensure, entry(cache.db.node(A)))
+            await ready.wait()
+            assert cache.status(A)["state"] == "downloading"
+            nursery.cancel_scope.cancel()
+
+    trio.run(run)
+    assert cache.used == cache.reserved == 0 and not cache.transfers
+    assert not list(cache.db.blobs.iterdir())
+    dav.interceptor = None
+    assert read(cache) == b"hello"
+
+
+def test_failed_conflict_resolution(cache, dav, backend):
+    cache.db.policy(A, True)
+    assert read(cache) == b"hello"
+    dav.tags["/a.txt"] = '"next"'
+    dav.tree["/a.txt"] = b"changed"
+    trio.run(cache.db.refresh, backend)
+    with pytest.raises(SynoError) as error:
+        trio.run(cache.resolve, A)
+    assert error.value.code == errno.ENOSPC
+    assert cache.status(A)["conflict"] == "changed"
+    assert read(cache) == b"hello"
+
+
+def test_lru_order(config, dav, backend):
+    dav.tree["/c"] = b"third"
+    with Database(replace(config, budget=10)) as db:
+        trio.run(db.refresh, backend)
+        cache = Cache(db, backend)
+        read(cache, A)
+        read(cache, B)
+        read(cache, A)
+        read(cache, "/Docs/c")
+        assert cache.status(A)["cached"]
+        assert not cache.status(B)["cached"]
+        assert cache.used == 10

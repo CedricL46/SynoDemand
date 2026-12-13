@@ -62,3 +62,40 @@ def test_damaged_db(config):
     with pytest.raises(sqlite3.DatabaseError):
         Database(config)
     assert path.read_bytes() == b"corrupt database"
+
+
+def test_abrupt_exit_rolls_back_snapshot(config, backend):
+    import subprocess
+    import sys
+
+    with Database(config) as db:
+        trio.run(db.refresh, backend)
+        db.policy("/Docs", True)
+    program = """import os, sqlite3, sys
+db=sqlite3.connect(sys.argv[1])
+db.execute("BEGIN IMMEDIATE")
+db.execute("DELETE FROM nodes")
+db.execute("DELETE FROM policies")
+os._exit(29)
+"""
+    result = subprocess.run([sys.executable, "-c", program, str(config.storage / "index.sqlite3")])
+    assert result.returncode == 29
+    with Database(config) as db:
+        assert db.node("/Docs/a.txt")["pinned"]
+
+
+def test_type_change_refuses_unsafe_publication(config, backend, dav):
+    from synodemand.cache import Cache
+
+    with Database(config) as db:
+        trio.run(db.refresh, backend)
+        db.policy("/Docs/sub", True)
+        trio.run(Cache(db, backend).fill, "/")
+        del dav.tree["/sub/b"]
+        dav.tree["/sub"] = b"file"
+        with pytest.raises(SynoError):
+            trio.run(db.refresh, backend)
+        assert db.node("/Docs/sub/b")["pinned"]
+        dav.tree["/sub"] = None
+        trio.run(db.refresh, backend)
+        assert db.node("/Docs/sub/b")["conflict"] == "deleted"

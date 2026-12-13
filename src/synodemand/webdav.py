@@ -1,6 +1,7 @@
 import errno
 import re
 import ssl
+import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -195,7 +196,7 @@ class WebDAV:
 
     @asynccontextmanager
     async def request(
-        self, method: str, url: str, headers: dict[str, str]
+        self, method: str, url: str, headers: dict[str, str], *, probe_mismatch: bool = False
     ) -> AsyncIterator[httpx.Response]:
         if method not in ("HEAD", "GET", "PROPFIND") or not url.startswith(self.config.url + "/"):
             raise SynoError("Refusing unsafe request.")
@@ -209,7 +210,7 @@ class WebDAV:
                     status = response.status_code
                     if status in (401, 403):
                         raise SynoError("WebDAV authentication or permission denied.", errno.EACCES)
-                    if status in (404, 410, 412):
+                    if status in (404, 410) or (status == 412 and not probe_mismatch):
                         raise RevisionError(
                             "Remote entry is missing or changed. Check the root and refresh."
                         )
@@ -318,3 +319,15 @@ class WebDAV:
                 yield block
             if total != entry.size:
                 raise SynoError("Incomplete WebDAV download.", errno.EIO)
+
+    async def probe_revision(self, file: Entry):
+        if file.directory or file.size > 1024**2 or not strong(file.etag):
+            raise SynoError("Select an indexed file up to 1 MiB with a strong ETag.")
+        mismatch = '"synodemand-' + uuid.uuid4().hex + '"'
+        async with self.request(
+            "GET", self.url(file.path), {"If-Match": mismatch}, probe_mismatch=True
+        ) as reply:
+            if reply.status_code != 412:
+                raise RevisionError("Server did not reject a deliberately incorrect If-Match.")
+        async for _ in self.download(file):
+            pass

@@ -6,6 +6,7 @@ import socket
 import sqlite3
 import stat
 import struct
+import time
 from pathlib import Path
 
 import trio
@@ -192,3 +193,12 @@ async def mount(cache: Cache):
         finally:
             ops.close()
             sock.unlink(missing_ok=True)
+
+
+def wait_unmounted(config: Config):
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if not Path(config.mountpoint).is_mount() and not socket_path().exists():
+            return
+        time.sleep(0.1)
+    raise SynoError("Owner acknowledged shutdown but unmount could not be verified.", errno.EBUSY)

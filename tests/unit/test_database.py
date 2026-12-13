@@ -1,0 +1,64 @@
+import sqlite3
+from dataclasses import replace
+
+import httpx
+import pytest
+import trio
+
+from synodemand.database import Database, ownership
+from synodemand.errors import SynoError
+
+
+def test_restart(config, backend, dav):
+    with ownership(), Database(config) as db:
+        trio.run(db.refresh, backend)
+        assert db.node("/")["inode"] == 1
+        assert not dav.gets
+        assert [row["name"] for row in db.children("/Docs", 0)] == ["a.txt", "sub"]
+        db.policy("/Docs", True)
+        db.policy("/Docs/sub", False)
+        assert [r["path"] for r in db.files("/", True)] == ["/Docs/a.txt"]
+    dav.tree["/new"] = b"file"
+    with Database(config) as db:
+        assert db.info["refreshed"]
+        assert db.node("/Docs/sub/b")["size"] == 5
+        trio.run(db.refresh, backend)
+        assert db.node("/Docs/new")["pinned"]
+        assert not db.node("/Docs/sub/b")["pinned"]
+        assert db.node("/")["inode"] == 1
+
+
+def test_incomplete_scan(config, backend, dav):
+    with Database(config) as db:
+        trio.run(db.refresh, backend)
+        del dav.tree["/a.txt"]
+        dav.interceptor = lambda r: httpx.Response(500) if r.url.path.endswith("/sub/") else None
+        with pytest.raises(SynoError):
+            trio.run(db.refresh, backend)
+        assert db.node("/Docs/a.txt")["size"] == 5 and db.info["last_error"]
+        dav.interceptor = None
+        trio.run(db.refresh, backend)
+        with pytest.raises(SynoError):
+            db.node("/Docs/a.txt")
+
+
+def test_exclusion_and_identity(config):
+    with ownership(), Database(config) as db:
+        with pytest.raises(SynoError), ownership():
+            pytest.fail()
+        with db.sql:
+            db.sql.execute("UPDATE connection SET identity='invalid'")
+    with pytest.raises(SynoError):
+        Database(config)
+    with Database(replace(config, username="other")) as other:
+        assert not other.info["refreshed"]
+
+
+def test_damaged_db(config):
+    with Database(config):
+        pass
+    path = config.storage / "index.sqlite3"
+    path.write_bytes(b"corrupt database")
+    with pytest.raises(sqlite3.DatabaseError):
+        Database(config)
+    assert path.read_bytes() == b"corrupt database"
